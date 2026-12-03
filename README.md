@@ -35,6 +35,7 @@ LiteChat opens the **official WhatsApp Web** in a native window. It uses the Web
   - Notification widgets such as "dynamic island" apps can pick them up.
   - Clicking one opens LiteChat on that chat.
   - Reading the chat removes the notification.
+- **Taskbar Jump List** like the official app: right-click LiteChat on the taskbar to see your first 5 chats (with their photo), **New chat** and **New call**. Clicking a chat opens it directly, even if LiteChat was closed.
 - **Voice and video calls** and voice messages work without extra prompts: microphone, camera, notification and clipboard permissions are granted to WhatsApp only. The call window opens inside LiteChat.
 - **Single instance**: launching LiteChat again just shows the existing window.
 - **Start with Windows** toggle in the tray menu. When started this way, it starts hidden in the tray.

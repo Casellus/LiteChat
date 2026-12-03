@@ -2,6 +2,9 @@
 //! and WebView2 hooks (permissions, context menu).
 
 use std::ffi::c_void;
+use std::io::{Read, Write};
+use std::os::windows::io::FromRawHandle;
+use std::time::Duration;
 
 use webview2_com::{
     take_pwstr, ContextMenuRequestedEventHandler, PermissionRequestedEventHandler,
@@ -18,10 +21,17 @@ use webview2_com::{
 use windows::{
     core::{w, Interface, HSTRING, PCWSTR, PWSTR},
     Win32::{
-        Foundation::{GetLastError, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HWND},
+        Foundation::{
+            GetLastError, ERROR_ALREADY_EXISTS, ERROR_PIPE_CONNECTED, ERROR_SUCCESS, HANDLE, HWND,
+        },
         Graphics::Gdi::{CreateBitmap, DeleteObject},
+        Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND},
         System::{
             Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+            Pipes::{
+                ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_TYPE_BYTE, PIPE_WAIT,
+            },
             Registry::{
                 RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
                 RRF_RT_REG_SZ,
@@ -39,27 +49,87 @@ use windows::{
 // Single instance
 // ---------------------------------------------------------------------------
 
-/// Returns `false` if another LiteChat is already running (it has been asked to
-/// show its window, so this process should exit). Otherwise calls `on_show`
-/// from a background thread every time a second instance is launched.
-pub fn single_instance(on_show: impl Fn() + Send + 'static) -> bool {
+/// Per-user pipe that carries the command line of a second launch (e.g. a
+/// Jump List action) to the running instance.
+fn launch_pipe_name() -> String {
+    format!(r"\\.\pipe\LiteChat.{}", std::env::var("USERNAME").unwrap_or_default())
+}
+
+/// Returns `false` if another LiteChat is already running (it has been handed
+/// this process's arguments and asked to show its window, so this process
+/// should exit). Otherwise calls `on_launch` from a background thread with the
+/// arguments of every later launch.
+pub fn single_instance(on_launch: impl Fn(Vec<String>) + Send + Clone + 'static) -> bool {
+    let pipe = launch_pipe_name();
     unsafe {
         let Ok(event) = CreateEventW(None, false, false, w!("Local\\LiteChat.ShowWindow")) else {
             return true; // cannot tell: just run
         };
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let _ = SetEvent(event);
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            if !send_launch_args(&pipe, &args) {
+                let _ = SetEvent(event); // at least show the window
+            }
             return false;
         }
         let raw = event.0 as usize;
+        let on_show = on_launch.clone();
         std::thread::spawn(move || {
             let event = HANDLE(raw as *mut c_void);
             loop {
                 WaitForSingleObject(event, INFINITE);
-                on_show();
+                on_show(Vec::new());
             }
         });
+        std::thread::spawn(move || serve_launch_args(&pipe, on_launch));
         true
+    }
+}
+
+fn send_launch_args(pipe: &str, args: &[String]) -> bool {
+    // The first instance may still be starting its pipe server: retry briefly.
+    for _ in 0..40 {
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(pipe) {
+            return f.write_all(args.join("\n").as_bytes()).is_ok();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn serve_launch_args(pipe: &str, on_launch: impl Fn(Vec<String>)) {
+    let name = HSTRING::from(pipe);
+    loop {
+        let handle = unsafe {
+            CreateNamedPipeW(
+                &name,
+                PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                0,
+                4096,
+                0,
+                None,
+            )
+        };
+        if handle.is_invalid() {
+            return; // name taken by someone else: launches fall back to the event
+        }
+        let connected = match unsafe { ConnectNamedPipe(handle, None) } {
+            Ok(()) => true,
+            Err(e) => e.code() == ERROR_PIPE_CONNECTED.to_hresult(),
+        };
+        // The File owns (and closes) the handle; the client closing its end is EOF.
+        let mut file = unsafe { std::fs::File::from_raw_handle(handle.0) };
+        let mut buf = Vec::new();
+        if connected {
+            let _ = (&mut file).take(64 * 1024).read_to_end(&mut buf);
+        }
+        drop(file);
+        if connected {
+            let text = String::from_utf8_lossy(&buf);
+            on_launch(text.split('\n').filter(|a| !a.is_empty()).map(str::to_owned).collect());
+        }
     }
 }
 

@@ -2,6 +2,7 @@
 // Uses WebView2 (already part of Windows) instead of bundling a whole browser.
 #![windows_subsystem = "windows"]
 
+mod jumplist;
 mod platform;
 mod toast;
 
@@ -67,8 +68,13 @@ enum UserEvent {
     Tray(TrayIconEvent),
     Menu(MenuEvent),
     Title(String),
-    Show,
+    /// LiteChat was launched again (or a notification was clicked), with these arguments.
+    Launch(Vec<String>),
     ToastClicked(String),
+    /// WhatsApp Web finished loading the chat list: Jump List actions can run.
+    JumpReady,
+    /// The first chats of the chat list, reported by the page (see jumplist.js).
+    JumpList(String),
 }
 
 /// Domains that stay inside the app; everything else opens in the browser.
@@ -180,10 +186,11 @@ fn save_window_state(path: &Path, window: &Window) {
 fn main() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
 
-    // A second launch just shows the window of the instance already running.
+    // A second launch shows the window of the instance already running and
+    // hands it its arguments (Jump List actions).
     let proxy = event_loop.create_proxy();
-    if !platform::single_instance(move || {
-        let _ = proxy.send_event(UserEvent::Show);
+    if !platform::single_instance(move |args| {
+        let _ = proxy.send_event(UserEvent::Launch(args));
     }) {
         return Ok(());
     }
@@ -205,6 +212,10 @@ fn main() -> wry::Result<()> {
     let _ = std::fs::create_dir_all(&data);
     let state_file = data.join("window.txt");
     toast::register(include_bytes!("../assets/litechat.png"), &data);
+    let mut jump_list = jumplist::JumpList::new(&data);
+    // Started from a Jump List entry: run it once WhatsApp Web has loaded.
+    let mut pending_jump = jumplist::Action::from_args(&std::env::args().collect::<Vec<_>>());
+    let mut jump_ready = false;
 
     let mut builder = WindowBuilder::new()
         .with_title(APP_NAME)
@@ -256,10 +267,18 @@ fn main() -> wry::Result<()> {
         })
         .with_devtools(cfg!(debug_assertions))
         .with_initialization_script_for_main_only(NOTIFICATION_CLICK_JS, true)
+        .with_initialization_script_for_main_only(jumplist::SCRIPT, true)
         .with_ipc_handler(move |req| {
-            if req.body() == "show" {
-                let _ = ipc_proxy.send_event(UserEvent::Show);
-            }
+            let body = req.body();
+            let event = match body.as_str() {
+                "show" => UserEvent::Launch(Vec::new()),
+                "jump-ready" => UserEvent::JumpReady,
+                _ => match body.strip_prefix("jumplist\n") {
+                    Some(list) => UserEvent::JumpList(list.to_string()),
+                    None => return,
+                },
+            };
+            let _ = ipc_proxy.send_event(event);
         })
         .with_navigation_handler(|url| {
             if is_internal(&url) {
@@ -323,7 +342,23 @@ fn main() -> wry::Result<()> {
             Event::WindowEvent { event: WindowEvent::Focused(f), .. } => {
                 focused = f;
             }
-            Event::UserEvent(UserEvent::Show) => show_window(&window, &webview),
+            Event::UserEvent(UserEvent::Launch(args)) => {
+                show_window(&window, &webview);
+                if let Some(action) = jumplist::Action::from_args(&args) {
+                    if jump_ready {
+                        let _ = webview.evaluate_script(&action.script());
+                    } else {
+                        pending_jump = Some(action);
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::JumpReady) => {
+                jump_ready = true;
+                if let Some(action) = pending_jump.take() {
+                    let _ = webview.evaluate_script(&action.script());
+                }
+            }
+            Event::UserEvent(UserEvent::JumpList(list)) => jump_list.update(&list),
             Event::UserEvent(UserEvent::ToastClicked(tag)) => {
                 show_window(&window, &webview);
                 toast::clicked(&tag);
@@ -368,6 +403,7 @@ fn main() -> wry::Result<()> {
                 if e.id == item_show.id() {
                     show_window(&window, &webview);
                 } else if e.id == item_reload.id() {
+                    jump_ready = false;
                     let _ = webview.reload();
                 } else if e.id == item_autostart.id() {
                     platform::set_autostart(item_autostart.is_checked());
