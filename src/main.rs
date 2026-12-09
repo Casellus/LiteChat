@@ -45,6 +45,9 @@ msEdgeTranslate,msShoppingTrigger,msEdgeCollections,AutofillServerCommunication 
 --no-first-run --disable-default-apps \
 --disable-gpu --disable-gpu-compositing";
 
+/// Alt+Up / Alt+Down open the previous / next chat of the chat list.
+const CHAT_SHORTCUTS_JS: &str = include_str!("chat_shortcuts.js");
+
 /// Clicking a WhatsApp notification brings the LiteChat window to the front.
 const NOTIFICATION_CLICK_JS: &str = r#"(() => {
   const Native = window.Notification;
@@ -256,6 +259,7 @@ fn main() -> wry::Result<()> {
         })
         .with_devtools(cfg!(debug_assertions))
         .with_initialization_script_for_main_only(NOTIFICATION_CLICK_JS, true)
+        .with_initialization_script_for_main_only(CHAT_SHORTCUTS_JS, true)
         .with_ipc_handler(move |req| {
             if req.body() == "show" {
                 let _ = ipc_proxy.send_event(UserEvent::Show);
