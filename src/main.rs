@@ -45,7 +45,7 @@ msEdgeTranslate,msShoppingTrigger,msEdgeCollections,AutofillServerCommunication 
 --no-first-run --disable-default-apps \
 --disable-gpu --disable-gpu-compositing";
 
-/// Alt+Up / Alt+Down open the previous / next chat of the chat list.
+/// Chat list shortcuts: Alt+Up / Alt+Down, Ctrl+Tab / Ctrl+Shift+Tab, Alt+1.
 const CHAT_SHORTCUTS_JS: &str = include_str!("chat_shortcuts.js");
 
 /// Clicking a WhatsApp notification brings the LiteChat window to the front.

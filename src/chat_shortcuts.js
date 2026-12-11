@@ -1,7 +1,8 @@
 // LiteChat keyboard shortcuts, injected into web.whatsapp.com on load.
 //
-//   Alt + Down   opens the next chat in the list
-//   Alt + Up     opens the previous chat
+//   Alt + Down  or  Ctrl + Tab           opens the next chat in the list
+//   Alt + Up    or  Ctrl + Shift + Tab   opens the previous chat
+//   Alt + 1                              goes back to the first chat
 //
 // It never reads or touches messages: it finds the rows of the chat list and
 // "clicks" the neighbour of the open one, exactly as the mouse would.
@@ -108,17 +109,65 @@
     }
   }
 
+  // The element that scrolls the chat list: #pane-side today, but look around
+  // the rows in case WhatsApp moves the scrolling somewhere else.
+  function scroller(pane) {
+    for (let el = rows()[0]; el && pane.contains(el); el = el.parentElement) {
+      if (el.scrollTop > 0) return el;
+    }
+    return pane;
+  }
+
+  // Back to the top of the list, then open the first chat.
+  async function first() {
+    if (busy) return;
+    busy = true;
+    try {
+      const pane = document.querySelector('#pane-side');
+      if (!pane) return;
+      scroller(pane).scrollTop = 0;
+      // Wait until WhatsApp has rendered the top rows: until then the rows we
+      // see are still the old ones, far below the top of the list.
+      for (let tries = 0; tries < 20; tries++) {
+        await wait(50);
+        const top = rows()[0];
+        const r = top && top.getBoundingClientRect();
+        if (r && r.top < pane.getBoundingClientRect().top + r.height) {
+          open(top);
+          return;
+        }
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  // Which shortcut is this key press, if any.
+  function shortcut(e) {
+    if (e.metaKey || e.isComposing) return null;
+    if (e.altKey && !e.ctrlKey && !e.shiftKey) {
+      if (e.key === 'ArrowDown') return () => move(1);
+      if (e.key === 'ArrowUp') return () => move(-1);
+      if (e.key === '1' || e.code === 'Digit1') return first;
+    }
+    // With Shift held, some engines (WebKitGTK) do not report the key as
+    // "Tab", so the physical key is checked too.
+    if (e.ctrlKey && !e.altKey && (e.key === 'Tab' || e.code === 'Tab')) {
+      return () => move(e.shiftKey ? -1 : 1);
+    }
+    return null;
+  }
+
   // Capture phase on window: we see the key before WhatsApp does and swallow
-  // it so nothing else reacts to it.
+  // it so nothing else reacts to it. Every other key is left alone.
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
-      const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-      if (!step) return;
+      const run = shortcut(e);
+      if (!run) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      move(step);
+      run();
     },
     true,
   );
