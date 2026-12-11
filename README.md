@@ -36,6 +36,7 @@ LiteChat opens the **official WhatsApp Web** in a native window. It uses the Web
   - Clicking one opens LiteChat on that chat.
   - Reading the chat removes the notification.
 - **Voice and video calls** and voice messages work without extra prompts: microphone, camera, notification and clipboard permissions are granted to WhatsApp only. The call window opens inside LiteChat.
+- **Keyboard chat switching**: <kbd>Alt</kbd>+<kbd>↓</kbd> or <kbd>Ctrl</kbd>+<kbd>Tab</kbd> opens the next chat in the list, <kbd>Alt</kbd>+<kbd>↑</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> the previous one, and <kbd>Alt</kbd>+<kbd>1</kbd> goes back to the first chat.
 - **Single instance**: launching LiteChat again just shows the existing window.
 - **Start with Windows** toggle in the tray menu. When started this way, it starts hidden in the tray.
 - Window size, position and maximized state are **remembered**.
