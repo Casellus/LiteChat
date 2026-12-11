@@ -350,3 +350,43 @@ pub fn clean_context_menu(webview: &ICoreWebView2) {
         let _ = wv11.add_ContextMenuRequested(&handler, &mut token);
     }
 }
+
+/// Asks where to save a download with the standard Windows "Save as" dialog,
+/// starting from WebView2's suggested path. Returns `None` if the user cancels.
+/// The dialog reopens in the last folder used; the first time, in the
+/// suggested one (Downloads).
+pub fn ask_save_path(owner: isize, suggested: &std::path::Path) -> Option<std::path::PathBuf> {
+    use windows::Win32::UI::Shell::{
+        Common::COMDLG_FILTERSPEC, FileSaveDialog, IFileSaveDialog, IShellItem,
+        SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    };
+    unsafe {
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        if let Some(name) = suggested.file_name() {
+            let _ = dialog.SetFileName(&HSTRING::from(name));
+        }
+        if let Some(dir) = suggested.parent() {
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None) {
+                let _ = dialog.SetDefaultFolder(&item);
+            }
+        }
+        // Keep the file's extension, so renaming it does not drop the type.
+        let ext = suggested.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+        let (type_name, type_spec) = (
+            HSTRING::from(format!("{} (*.{ext})", ext.to_uppercase())),
+            HSTRING::from(format!("*.{ext}")),
+        );
+        let (all_name, all_spec) = (HSTRING::from("All files (*.*)"), HSTRING::from("*.*"));
+        let all = COMDLG_FILTERSPEC { pszName: PCWSTR(all_name.as_ptr()), pszSpec: PCWSTR(all_spec.as_ptr()) };
+        if ext.is_empty() {
+            let _ = dialog.SetFileTypes(&[all]);
+        } else {
+            let typed = COMDLG_FILTERSPEC { pszName: PCWSTR(type_name.as_ptr()), pszSpec: PCWSTR(type_spec.as_ptr()) };
+            let _ = dialog.SetFileTypes(&[typed, all]);
+            let _ = dialog.SetDefaultExtension(&HSTRING::from(ext.as_str()));
+        }
+        dialog.Show(Some(HWND(owner as *mut c_void))).ok()?;
+        let path = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        Some(std::path::PathBuf::from(take_pwstr(path)))
+    }
+}
