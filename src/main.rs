@@ -248,6 +248,7 @@ fn main() -> wry::Result<()> {
     let title_proxy = event_loop.create_proxy();
     let ipc_proxy = event_loop.create_proxy();
 
+    let owner = window.hwnd() as isize;
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(WHATSAPP_URL)
         .with_additional_browser_args(match std::env::var("LITECHAT_EXTRA_ARGS") {
@@ -277,6 +278,17 @@ fn main() -> wry::Result<()> {
             } else {
                 open_external(&url);
                 NewWindowResponse::Deny
+            }
+        })
+        .with_download_started_handler(move |_url, path| {
+            // Ask where to save each download instead of dropping it silently
+            // in Downloads (wry hides WebView2's own download panel).
+            match platform::ask_save_path(owner, path) {
+                Some(chosen) => {
+                    *path = chosen;
+                    true
+                }
+                None => false,
             }
         })
         .with_document_title_changed_handler(move |title| {

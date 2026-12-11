@@ -41,6 +41,7 @@ LiteChat opens the **official WhatsApp Web** in a native window. It uses the Web
 - Window size, position and maximized state are **remembered**.
 - **Clean right-click menu**: browser-only entries such as Back, Reload, Print and Save as are removed. Copy, paste and spell check stay.
 - Drag and drop files into chats.
+- **Save as dialog for downloads**: downloading a file asks where to save it, starting from the last folder used (Downloads the first time).
 - External links open in your default browser.
 - Automatic **low-memory mode** while the window is hidden.
 - WebView2 tuning, with the effect of each option measured:
